@@ -24,10 +24,20 @@ struct OpenLink: Equatable, Sendable {
     var utmContent: String?
     var journeyRef: String?
 
+    /// For a link that cannot be read as components: nothing of its query is trusted, so what comes before the query
+    /// at most, and never a user name or password in front of the host.
+    static func withoutQueryFragmentOrUserinfo(_ link: String) -> String {
+        let beforeQuery = String(link.prefix { $0 != "?" && $0 != "#" })
+        guard let scheme = beforeQuery.range(of: "://") else { return beforeQuery }
+        let rest = beforeQuery[scheme.upperBound...]
+        let authority = rest[..<(rest.firstIndex(of: "/") ?? rest.endIndex)]
+        guard let at = authority.lastIndex(of: "@") else { return beforeQuery }
+        return String(beforeQuery[..<scheme.upperBound]) + String(rest[rest.index(after: at)...])
+    }
+
     init(_ url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            // Cannot be read as a link, so nothing of its query is trusted: what comes before it, at most.
-            urlFull = String(url.absoluteString.prefix { $0 != "?" && $0 != "#" })
+            urlFull = Self.withoutQueryFragmentOrUserinfo(url.absoluteString)
             return
         }
         let items = parts.percentEncodedQueryItems ?? []

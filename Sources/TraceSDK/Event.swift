@@ -47,7 +47,7 @@ struct Event: Codable, Sendable, Equatable {
     var conversionTypeId: String? = nil
     var conversionValue: Double? = nil
     var metadata: [String: String]? = nil
-    /// An app open's link: its query kept, its fragment and its `tref` parameter dropped.
+    /// An app open's link: scheme, host, port and path, with only the campaign parameters of its query (`OpenLink`).
     var urlFull: String? = nil
     var utmSource: String? = nil
     var utmMedium: String? = nil

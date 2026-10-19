@@ -31,6 +31,18 @@ struct OpensAndScreensTests {
         #expect(link.urlFull == "https://example.com/path?gclid=x")
     }
 
+    // The path taken when a link cannot be read as components: no query, no fragment, and still no user name.
+    @Test(arguments: [
+        ("https://user:pw@example.com/path?gclid=x&token=t#f", "https://example.com/path"),
+        ("https://user:p@ss@example.com:8443/path", "https://example.com:8443/path"),
+        ("https://example.com/a@b?x=1", "https://example.com/a@b"),
+        ("myapp://item/42?email=ann@example.test", "myapp://item/42"),
+        ("https://u@[::1]/x", "https://[::1]/x"),
+    ])
+    func theUnreadableLinkPathNeverKeepsUserinfoOrAQuery(link: String, expected: String) {
+        #expect(OpenLink.withoutQueryFragmentOrUserinfo(link) == expected)
+    }
+
     @Test func aLinkWithNoCampaignParameterKeepsNoQuery() {
         let link = OpenLink(URL(string: "myapp://item/42?email=ann@example.test&id=1234567")!)
         #expect(link.urlFull == "myapp://item/42")

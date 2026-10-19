@@ -100,10 +100,12 @@ public enum Trace {
     /// `application(_:open:options:)` or `application(_:continue:restorationHandler:)` in an app delegate. The SDK
     /// reads no link by itself. Without this call an open still counts, as Direct.
     ///
-    /// What is sent is the link with its query kept, its fragment dropped and its `tref` parameter removed (the website
-    /// to app journey reference, sent on its own), and the five `utm_` parameters in their own fields. **Everything
-    /// in the query is sent, so do not open the app with a link that carries a name, an email address or a token in its
-    /// query.** Called as the app launches, it is the launch's open, not a second one.
+    /// **Only the campaign leaves the device.** What is sent is the link's scheme, host (and port, if it has one) and
+    /// path, and from its query only `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`,
+    /// `gbraid`, `wbraid`, `fbclid`, `msclkid`, `ttclid` and `li_fat_id`. Every other parameter, the fragment and any
+    /// user name or password are removed on the device before anything is held or sent. The five `utm_` parameters are
+    /// also sent in their own fields, and a `tref` parameter (the website to app journey reference) is sent on its own
+    /// and not in the link. Called as the app launches, it is the launch's open, not a second one.
     ///
     /// Held while consent is unknown, dropped if it was refused, sent otherwise, like every event.
     public static func handleOpen(_ url: URL) {
