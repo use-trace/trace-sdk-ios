@@ -18,8 +18,8 @@ import Foundation
 /// when the first open is sent. A refusal writes no identifier, only ``answerReportedFlag`` once the server has
 /// counted it. The cost is accepted: an app killed with its banner still
 /// on screen loses what was held, and its next launch, finding no first open flag, records a first open again. At
-/// most 100 events are held; past that the oldest goes, because the newest conversions are the ones still worth
-/// sending.
+/// most 100 events are held; past that the oldest goes, except the first open, because the newest conversions are
+/// the ones still worth sending and the install is what everything else hangs on.
 ///
 /// Events are recorded with no key, because before a grant there is none, and the gate stamps the install id on
 /// each one as it sends it.
@@ -187,11 +187,16 @@ actor ConsentGate {
         }
     }
 
+    // A first open is never the one to go: it is the install itself, and screens or opens made before the answer must
+    // not push it out of a full queue.
     private func hold(_ event: Event) {
         held.append(event)
-        if held.count > Self.maxHeld {
-            let dropped = held.count - Self.maxHeld
-            held.removeFirst(dropped)
+        var dropped = 0
+        while held.count > Self.maxHeld, let index = held.firstIndex(where: { $0.type != .firstOpen }) {
+            held.remove(at: index)
+            dropped += 1
+        }
+        if dropped > 0 {
             log.log("the held queue is full at \(Self.maxHeld), dropped the \(dropped) oldest held event(s)")
         }
         log.log("\(event.type.rawValue) held in memory until the consent state is known, \(held.count) now held")

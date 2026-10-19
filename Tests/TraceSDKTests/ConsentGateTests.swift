@@ -18,14 +18,17 @@ final class RecordingSender: EventSender {
     private let consentDelay: Duration
     private let refusalTaken: Bool
     private let gated: Bool?
+    private let gatedDelay: Duration
 
     /// `consentDelay` holds the consent call open, so a test can do something else while it is in flight.
     /// `refusalTaken` false is a server that did not take the first refusal. `gated` is what the site's config says,
-    /// nil for no answer (offline, or an older API).
-    init(consentDelay: Duration = .zero, refusalTaken: Bool = true, gated: Bool? = nil) {
+    /// nil for no answer (offline, or an older API). `gatedDelay` holds that answer back, which keeps the launch's
+    /// work waiting while a test makes the calls an app makes in the same breath.
+    init(consentDelay: Duration = .zero, refusalTaken: Bool = true, gated: Bool? = nil, gatedDelay: Duration = .zero) {
         self.consentDelay = consentDelay
         self.refusalTaken = refusalTaken
         self.gated = gated
+        self.gatedDelay = gatedDelay
     }
 
     var calls: [String] { recorded.withLock { $0.calls } }
@@ -52,9 +55,10 @@ final class RecordingSender: EventSender {
         return true
     }
 
-    // Answers at once. Nothing in the SDK's ordering depends on how long the site takes to answer.
+    // Answers at once unless a test holds it back. Nothing in the SDK's ordering depends on how long the site takes.
     func consentGated() async -> Bool? {
-        gated
+        if gatedDelay > .zero { try? await Task.sleep(for: gatedDelay) }
+        return gated
     }
 
     func sendFirstRefusal(marketing: Bool) async -> Bool {
@@ -296,6 +300,20 @@ struct ConsentGateTests {
 
         #expect(sender.events.map(\.eventName) == (1...100).map { "event \($0)" })
         #expect(capture.lines.contains { $0.contains("dropped") }, "dropping an event should say so")
+    }
+
+    // Screens and opens made before an answer must not push the install's first open out of a full queue.
+    @Test func aFullQueueNeverDropsTheFirstOpen() async {
+        let sender = RecordingSender()
+        let gate = gate(sender)
+        await gate.record(event("first open", .firstOpen))
+        for n in 0..<150 { await gate.record(event("screen \(n)", .screenView)) }
+
+        await gate.setConsent(analytics: true, marketing: false)
+
+        #expect(sender.events.count == ConsentGate.maxHeld)
+        #expect(sender.events.first?.type == .firstOpen)
+        #expect(sender.events.dropFirst().map(\.eventName) == (51..<150).map { "screen \($0)" })
     }
 
     // Before the first unlock after a reboot the id file exists and cannot be read. A grant then would flush the

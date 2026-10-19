@@ -1,18 +1,20 @@
 # Trace iOS SDK
 
-Install registration, conversions and consent for iOS apps, for [Trace](https://usetrace.io).
+Install registration, opens, screens, conversions and consent for iOS apps, for [Trace](https://usetrace.io).
 
-The SDK is deliberately small. It does four things, and one more that only iOS needs:
+The SDK is deliberately small. It does six things, and one more that only iOS needs:
 
 1. Persists an install scoped anonymous key.
 2. Sends the first open once.
-3. Sends conversions.
-4. Holds events until the consent state is known, then sends or discards them.
-5. Registers the install with Apple's conversion value API, so that Apple sends Trace a postback for it at all, and
+3. Sends an open each time the app opens, with the campaign of the link that opened it, if there was one.
+4. Sends the name of each screen the person views.
+5. Sends conversions.
+6. Holds events until the consent state is known, then sends or discards them.
+7. Registers the install with Apple's conversion value API, so that Apple sends Trace a postback for it at all, and
    sets the value from conversions by Trace's conversion value schema. Where consent is required this waits for a
    yes, like everything else (see "Before consent, by region").
 
-It does not do screen views, session tracking, automatically collected events, funnels or crash reporting.
+It does not do taps, automatically collected events beyond the opens and screen names above, funnels or crash reporting.
 
 **No advertising identifier, no tracking prompt, no hashed email.** The SDK does not import `AdSupport` or
 `AppTrackingTransparency`, never reads the IDFA, and never shows the App Tracking Transparency prompt. There is no
@@ -34,14 +36,14 @@ In Xcode, File, Add Package Dependencies, and enter `https://github.com/use-trac
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/use-trace/trace-sdk-ios", from: "0.3.0"),
+    .package(url: "https://github.com/use-trace/trace-sdk-ios", from: "0.4.0"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [.product(name: "TraceSDK", package: "trace-sdk-ios")]),
 ]
 ```
 
-Use `0.1.1` or later. `0.1.0` (6 October 2026) sent events to the dashboard's address instead of the API's, where they were answered and lost; `0.1.1` (7 October 2026) sends them to `https://app.usetrace.io/api-proxy`. `0.2.0` adds Trace's conversion value schema and sends the platform with the consent call. `0.3.0` follows the site's region: on a UK or EU site it registers with Apple and sets Apple's conversion value only after a yes, and on any site a no stops the value and removes the Apple files; see "Before consent, by region". Use `0.3.0` or later on a UK or EU app.
+Use `0.1.1` or later. `0.1.0` (6 October 2026) sent events to the dashboard's address instead of the API's, where they were answered and lost; `0.1.1` (7 October 2026) sends them to `https://app.usetrace.io/api-proxy`. `0.2.0` adds Trace's conversion value schema and sends the platform with the consent call. `0.3.0` follows the site's region: on a UK or EU site it registers with Apple and sets Apple's conversion value only after a yes, and on any site a no stops the value and removes the Apple files; see "Before consent, by region". Use `0.3.0` or later on a UK or EU app. `0.4.0` adds app opens and screen views (see "Opens and screens").
 
 ## Initialising
 
@@ -75,13 +77,14 @@ Every call returns at once. The work runs afterwards on the SDK's own tasks, one
 the calls, so nothing does network work on the calling thread and nothing throws into your app. Calling
 `initialise` a second time does nothing. A call made before `initialise` does nothing and says so in the log.
 
-`TraceConfig` takes three things and has nothing else to configure:
+`TraceConfig` takes four things and has nothing else to configure:
 
 | Parameter | Default | What it is |
 | --- | --- | --- |
 | `apiKey` | required | The site's api key, sent as `x-trace-api-key`. |
 | `apiURL` | `https://app.usetrace.io/api-proxy` | Where to send. Change it only for a self hosted deployment. |
 | `debugLogging` | `false` | Whether the SDK writes what it is doing to the unified log, subsystem `io.usetrace.sdk`. |
+| `automaticScreens` | `true` | Whether UIKit screens are recorded by themselves. See "Opens and screens". |
 
 `debugLogging` never writes an install id or an event's contents, whatever it is set to: anything shaped like an
 identity is removed where the line is written.
@@ -185,6 +188,50 @@ by region".
 it. An install registered by `0.1.0` has no record of when it first launched, so the SDK leaves its value as it was.
 
 The SDK does not store the consent answer. Your app does, and passes it to `setConsent` on every launch.
+
+## Opens and screens
+
+Both are events like any other: held in memory until the person answers, dropped after a no, sent after a yes.
+
+**Opens.** The SDK sends an `APP_OPEN` when the app launches, when it returns to the foreground after 30 minutes
+away, and each time a link opens it. A link has to be passed on, because the SDK reads none by itself. Call
+`Trace.handleOpen` where your app already handles links:
+
+```swift
+.onOpenURL { url in Trace.handleOpen(url) }                      // SwiftUI
+
+func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    if let url = contexts.first?.url { Trace.handleOpen(url) }  // scene delegate
+}
+```
+
+Without it, opens still count, as Direct. A link handed over as the app launches is that launch's open, not a second
+one. **Only the campaign leaves the device.** Of a link, the SDK sends its scheme, host (and port, if it has one) and path, and from its query only
+`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, `gbraid`, `wbraid`, `fbclid`,
+`msclkid`, `ttclid` and `li_fat_id`. Every other parameter, the fragment and any user name or password are removed on
+the device before anything is held or sent, so a link with a reset token or an email address in it sends neither. A
+`tref` parameter, which a link from your website carries to join the visit to the app, is sent on its own and not in
+the link.
+
+**Screens.** The SDK sends a `SCREEN_VIEW` with the screen's name each time a UIKit view controller appears. The name
+is the class name with `ViewController` or `Controller` removed and the rest split into words:
+`OrderConfirmedViewController` is `Order confirmed`. Navigation, tab and page controllers, and every class from
+UIKit or another Apple framework (SwiftUI's hosting controller included), are not screens. The same screen twice in a
+row is sent once. The SDK does this by exchanging `UIViewController.viewDidAppear(_:)` once, which stores and sends
+nothing before consent.
+
+A SwiftUI app, or any screen UIKit does not name for you, calls `Trace.screen`, which also renames the current screen:
+
+```swift
+.onAppear { Trace.screen("Checkout") }
+```
+
+**Only the name is sent, never anything on the screen.** Trace drops a name with an `@` or a run of six or more
+digits in it and keeps at most 100 characters, so put no id, email address or person's name in one. Turn the
+automatic part off with `TraceConfig(apiKey: "...", automaticScreens: false)`.
+
+Until the person answers, at most 100 events are held; the oldest goes first, except the first open, which is never
+pushed out by opens or screens.
 
 ## Sending a conversion
 
@@ -290,8 +337,10 @@ target, so you add nothing. Xcode includes it when you archive your app and choo
 the report to check your answers against. It says:
 
 - **No tracking**, and no tracking domains.
-- **Collected:** Device ID, Product Interaction and Purchase History, each linked to the user, none used for
-  tracking, all for Analytics. The reasons are in the table below.
+- **Collected:** Device ID, Product Interaction (opens, the campaign of an opening link, the names of screens viewed,
+  conversions) and Purchase History, each linked to the user, none used for
+  tracking, all for Analytics. 0.4.0 adds to what Product Interaction covers, not to the types, so the manifest's
+  entries are unchanged. The reasons are in the table below.
 - **No required reason API.** The SDK keeps its files in Application Support, reads whether a flag file exists,
   removes its own files and reads their contents (`Storage.swift`, `ConversionValue.swift`), none of which is on Apple's list; it does not use `UserDefaults`, file timestamps, disk
   space, system boot time or the active keyboards. CI fails if the code starts to use one the manifest does not
@@ -306,7 +355,9 @@ the site is consent gated, which carries nothing about the person. After `setCon
 | Sent | Where it comes from |
 | --- | --- |
 | The install id, a random value minted on the grant | `InstallId.swift` |
-| What happened: a first open, a purchase or another conversion, and when | `Event.swift`, `Trace.swift` |
+| What happened: a first open, an app open, a screen view, a purchase or another conversion, and when | `Event.swift`, `Trace.swift` |
+| An app open's link: its scheme, host (and port) and path and only the campaign parameters in its query (`utm_*` and the click ids `gclid`, `gbraid`, `wbraid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id`), the five `utm_*` again in their own fields, and a `tref` journey reference if it carried one. Nothing else in the link | `AppOpen.swift`, `Trace.swift` |
+| A screen view's name, from the view controller's class name or the app's own `Trace.screen` call, and nothing on the screen | `ScreenTracking.swift`, `Trace.swift` |
 | The consent answers, with the install id, that this is iOS and whether this is the install's first answer, and the consent state of each event | `Transport.swift`, `ConsentGate.swift` |
 | Your app's version (`CFBundleShortVersionString`), and that this is an iOS app from the App Store | `Trace.swift`, `Event.swift` |
 | A conversion's name, value and metadata, as your app passes them | `Trace.swift` |
@@ -336,7 +387,7 @@ type.
 | Data type | What the SDK sends | Linked to the user | Used for tracking | Purpose |
 | --- | --- | --- | --- | --- |
 | Identifiers: Device ID | The install id | Yes | No | Analytics |
-| Usage Data: Product Interaction | The first open, and each conversion with its name and metadata | Yes | No | Analytics |
+| Usage Data: Product Interaction | The first open, each app open with the campaign of the link that opened the app, each screen viewed by name, and each conversion with its name and metadata | Yes | No | Analytics |
 | Purchases: Purchase History | A conversion's value, and a conversion named `purchase` | Yes | No | Analytics |
 
 Leave out Purchase History only if your app never passes a value and never records `purchase`.
@@ -357,6 +408,10 @@ to be declared as well.
 
 ## Known limits
 
+- **iOS opens a link only when you pass it on.** The SDK reads no link by itself, so an app that never calls
+  `Trace.handleOpen` records every open as Direct.
+- **A SwiftUI screen has to be named.** Hosting controllers are not recorded, because their class name is Apple's, so a
+  SwiftUI app calls `Trace.screen`.
 - **An iOS install arrives at Trace as direct.** iOS has no install referrer, so the first open cannot say which
   campaign produced it. The campaign comes from Apple's postback, separately, a day or more after the install, and
   at campaign level only.

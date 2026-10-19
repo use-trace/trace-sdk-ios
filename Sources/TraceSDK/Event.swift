@@ -1,9 +1,14 @@
 import Foundation
 
-/// The three event types this SDK sends. The server knows more; the SDK's boundary is these.
+/// The event types this SDK sends. The server knows more; the SDK's boundary is these.
 enum EventType: String, Codable, Sendable {
     /// The install. Sent once, ever.
     case firstOpen = "FIRST_OPEN"
+    /// The app opening: at launch, on a return after 30 minutes away, and on a link that opens it. It carries the
+    /// link's campaign when there is one, and is Direct when there is not.
+    case appOpen = "APP_OPEN"
+    /// A screen coming into view, by name only.
+    case screenView = "SCREEN_VIEW"
     /// A purchase conversion.
     case purchase = "PURCHASE"
     /// Any other conversion the host app names.
@@ -42,6 +47,17 @@ struct Event: Codable, Sendable, Equatable {
     var conversionTypeId: String? = nil
     var conversionValue: Double? = nil
     var metadata: [String: String]? = nil
+    /// An app open's link: its query kept, its fragment and its `tref` parameter dropped.
+    var urlFull: String? = nil
+    var utmSource: String? = nil
+    var utmMedium: String? = nil
+    var utmCampaign: String? = nil
+    var utmTerm: String? = nil
+    var utmContent: String? = nil
+    /// The journey reference the opening link carried as `tref`.
+    var journeyRef: String? = nil
+    /// A screen view's name. Never anything on the screen.
+    var screenName: String? = nil
     var sourceType = "app"
     var platform = "ios"
     var store = "app_store"
@@ -57,9 +73,28 @@ struct Event: Codable, Sendable, Equatable {
         case conversionTypeId = "conversion_type_id"
         case conversionValue = "conversion_value"
         case metadata
+        case urlFull = "url_full"
+        case utmSource = "utm_source"
+        case utmMedium = "utm_medium"
+        case utmCampaign = "utm_campaign"
+        case utmTerm = "utm_term"
+        case utmContent = "utm_content"
+        case journeyRef = "journey_ref"
+        case screenName = "screen_name"
         case sourceType = "source_type"
         case platform
         case store
+    }
+
+    /// Puts an opening link's campaign on an app open.
+    mutating func apply(_ link: OpenLink) {
+        urlFull = link.urlFull
+        utmSource = link.utmSource
+        utmMedium = link.utmMedium
+        utmCampaign = link.utmCampaign
+        utmTerm = link.utmTerm
+        utmContent = link.utmContent
+        journeyRef = link.journeyRef
     }
 
     /// The request body for `POST /v1/event`, on one line. Empty fields are left out rather than sent as null.

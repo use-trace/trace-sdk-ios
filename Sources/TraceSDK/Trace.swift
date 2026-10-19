@@ -9,8 +9,10 @@ import os
 /// Trace.setConsent(analytics: consent.analytics, marketing: consent.marketing)
 /// ```
 ///
-/// **It does four things, and one more on iOS.** It persists an install scoped anonymous key, sends the first open
-/// once, sends conversions, and holds everything until the app says what the person answered. And it registers the
+/// **It does six things, and one more on iOS.** It persists an install scoped anonymous key, sends the first open
+/// once, sends an open each time the app opens (at launch, after 30 minutes away, and on each link that opens it),
+/// sends the name of each screen viewed, sends conversions, and holds everything until the app says what the person
+/// answered. And it registers the
 /// install with Apple's conversion value API, without which Apple sends no postback at all: on a consent gated site
 /// (UK and EU, or no region) once the person says yes, and on a US or Other site at first launch unless they said no.
 ///
@@ -93,6 +95,32 @@ public enum Trace {
         current("conversion")?.conversion(name, value: value, metadata: metadata)
     }
 
+    /// Tells Trace a link has opened the app, so the open carries the link's campaign. Call it where the app already
+    /// handles links: `onOpenURL` in SwiftUI, `scene(_:openURLContexts:)` or `scene(_:continue:)` in a scene delegate,
+    /// `application(_:open:options:)` or `application(_:continue:restorationHandler:)` in an app delegate. The SDK
+    /// reads no link by itself. Without this call an open still counts, as Direct.
+    ///
+    /// What is sent is the link with its query kept, its fragment dropped and its `tref` parameter removed (the website
+    /// to app journey reference, sent on its own), and the five `utm_` parameters in their own fields. **Everything
+    /// in the query is sent, so do not open the app with a link that carries a name, an email address or a token in its
+    /// query.** Called as the app launches, it is the launch's open, not a second one.
+    ///
+    /// Held while consent is unknown, dropped if it was refused, sent otherwise, like every event.
+    public static func handleOpen(_ url: URL) {
+        current("handleOpen")?.handleOpen(url)
+    }
+
+    /// Records that the person is looking at the screen called `name`, for a SwiftUI app or any screen UIKit does
+    /// not name for you. It also renames the current screen: after it, the same name from the automatic recording is
+    /// not sent again. The same name twice in a row is sent once.
+    ///
+    /// **Only the name is sent, never anything on the screen.** Trace drops a name with an `@` or a run of six or
+    /// more digits in it and keeps at most 100 characters, so put no id, email address or name of a person in one. A
+    /// blank name sends nothing. Held, dropped or sent according to consent, like every event.
+    public static func screen(_ name: String) {
+        current("screen")?.screen(name)
+    }
+
     /// Sets Apple's conversion value, for an app whose postbacks go to a measurement partner with its own schema. From
     /// then on the SDK leaves the value alone, in every later launch too. Trace reads every postback it receives by
     /// its own schema, so an app whose postbacks come to Trace should not call this.
@@ -130,13 +158,19 @@ public enum Trace {
             guard current == nil else { return nil }
             current = TraceClient(directory: directory,
                                   sender: Transport(apiKey: config.apiKey, apiURL: config.apiURL, session: session, log: log),
-                                  registrar: registrar, log: log)
+                                  registrar: registrar, log: log, automaticScreens: config.automaticScreens)
             return current
         }
         guard let started else {
             log.log("Trace.initialise was called again, and the SDK was already started, so this call did nothing")
             return
         }
+        #if canImport(UIKit)
+        // Observing the app and hooking its screens store nothing and send nothing: what they report is held like
+        // every event.
+        AppLifecycle.install()
+        if config.automaticScreens { ScreenHook.install() }
+        #endif
         started.launch()
         if let grace {
             Task {
@@ -152,6 +186,20 @@ public enum Trace {
             return nil
         }
         return current
+    }
+
+    // From the UIKit hook and the app's lifecycle, which may run before ``initialise(_:)`` or after a test has reset
+    // the client: then there is nothing to tell, and nothing is logged, because the app did not call Trace.
+    static func automaticScreen(_ name: String) {
+        client.withLock { $0 }?.automaticScreen(name)
+    }
+
+    static func appBackgrounded() {
+        client.withLock { $0 }?.appBackgrounded()
+    }
+
+    static func appForegrounded() {
+        client.withLock { $0 }?.appForegrounded()
     }
 
     /// Ends the grace period now, behind everything called so far. Tests only.
@@ -187,7 +235,7 @@ actor TraceClient {
     /// What could not run because the install id could not be read, waiting for a call that can.
     private enum Waiting: Sendable {
         case consent(analytics: Bool, marketing: Bool)
-        case conversion(Event)
+        case event(Event)
     }
 
     /// From the app's Info.plist. Nil outside an app, which the server accepts.
@@ -203,6 +251,14 @@ actor TraceClient {
     private var waiting: [Waiting] = []
     /// Whether this launch has recorded its first open. In memory only: the flag on disk is written when it is sent.
     private var firstOpenRecorded = false
+    private nonisolated let automaticScreens: Bool
+    /// The screen last recorded, for the rule that the same one twice in a row is sent once. Forgotten by a refusal.
+    private var lastScreen: String?
+    /// An open made but not yet recorded, which a link handed over in the meantime becomes. Set where the open is made,
+    /// emptied by the queued work that records it, so a link that arrives first is that open and one that arrives
+    /// after is an open of its own.
+    private nonisolated let pendingOpen = OSAllocatedUnfairLock<Event?>(initialState: nil)
+    private nonisolated let foreground = OSAllocatedUnfairLock(initialState: ForegroundGap())
     private nonisolated let tail = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
     // What Apple may hear (the legal adviser's answers, decided by Dom on 8 October 2026). Registering the install,
@@ -227,7 +283,8 @@ actor TraceClient {
     private var forApple: [@Sendable () async -> Void] = []
 
     init(directory: URL = Storage.defaultDirectory, sender: any EventSender, registrar: any ConversionValueRegistrar,
-         log: TraceLog) {
+         log: TraceLog, automaticScreens: Bool = true) {
+        self.automaticScreens = automaticScreens
         self.directory = directory
         self.log = log
         self.sender = sender
@@ -236,13 +293,72 @@ actor TraceClient {
         gated = !Storage.flagIsSet(Self.notGatedFlag, in: directory)
     }
 
-    /// Asks the site whether it is consent gated and records the first open if it has never been recorded. Registering
-    /// waits for a grant, or on a site that is not gated for ``endGrace()``.
+    /// Asks the site whether it is consent gated, records the first open if it has never been recorded, then this
+    /// launch's open. Registering waits for a grant, or on a site that is not gated for ``endGrace()``.
     nonisolated func launch() {
+        pendingOpen.withLock { $0 = newEvent(.appOpen) }
         enqueue {
             await self.askTheSite()
-            await self.run(nil)
+            await self.recordPendingOpen()
         }
+    }
+
+    /// A link opened the app. If an open is still waiting to be recorded (the launch's, or a return's), the link is
+    /// that open; otherwise it is an open of its own.
+    nonisolated func handleOpen(_ url: URL) {
+        var event = newEvent(.appOpen)
+        event.apply(OpenLink(url))
+        let linked = event
+        let absorbed = pendingOpen.withLock { pending in
+            guard pending != nil else { return false }
+            pending = linked
+            return true
+        }
+        if !absorbed { enqueue { await self.run(.event(linked)) } }
+    }
+
+    nonisolated func appBackgrounded(at instant: ContinuousClock.Instant = .now) {
+        foreground.withLock { $0.left(at: instant) }
+    }
+
+    /// Coming back after 30 minutes or more is an open, with no campaign unless a link arrives with it.
+    nonisolated func appForegrounded(at instant: ContinuousClock.Instant = .now) {
+        guard foreground.withLock({ $0.returned(at: instant) }) else { return }
+        pendingOpen.withLock { $0 = newEvent(.appOpen) }
+        enqueue { await self.recordPendingOpen() }
+    }
+
+    /// A screen the app named. Sent unless it is the one just sent.
+    nonisolated func screen(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            log.log("a screen needs a name, so nothing was sent")
+            return
+        }
+        // Reported, not changed, and the name is left out of the line: it is the thing that may be identifying.
+        if name.contains("@") || name.contains(/\d{6}/) {
+            log.log("the server drops a screen name with an @ or a run of six or more digits, so it will drop this one")
+        }
+        sendScreen(name)
+    }
+
+    /// A screen UIKit named, from the swizzled `viewDidAppear`. Ignored when the app turned the automatic part off.
+    nonisolated func automaticScreen(_ name: String) {
+        guard automaticScreens else { return }
+        sendScreen(name)
+    }
+
+    private nonisolated func sendScreen(_ name: String) {
+        var event = newEvent(.screenView)
+        event.screenName = name
+        let screen = event
+        enqueue { await self.recordScreen(screen) }
+    }
+
+    // Made here, on the calling thread, so its timestamp is when it happened rather than when the queue reached it.
+    // The key is filled in by the consent gate when it is sent, because before a grant there is none.
+    private nonisolated func newEvent(_ type: EventType) -> Event {
+        Event(type: type, anonUserKey: "", consentStatus: .unknown, appVersion: Self.appVersion)
     }
 
     nonisolated func setConsent(analytics: Bool, marketing: Bool) {
@@ -256,15 +372,15 @@ actor TraceClient {
             return
         }
         reportWhatTheServerWouldDrop(metadata)
-        // Made here, on the calling thread, so its timestamp is when it happened rather than when the queue reached
-        // it. The key is filled in by the consent gate when it is sent, because before a grant there is none.
-        let event = Event(type: name.lowercased() == "purchase" ? .purchase : .custom, anonUserKey: "",
-                          consentStatus: .unknown, appVersion: Self.appVersion, eventName: name, value: value,
-                          metadata: metadata.isEmpty ? nil : metadata)
+        var event = newEvent(name.lowercased() == "purchase" ? .purchase : .custom)
+        event.eventName = name
+        event.value = value
+        event.metadata = metadata.isEmpty ? nil : metadata
+        let recorded = event
         let values = values
         enqueue {
             await self.tellApple { await values.conversionRecorded(value: value) }
-            await self.run(.conversion(event))
+            await self.run(.event(recorded))
         }
     }
 
@@ -327,6 +443,7 @@ actor TraceClient {
 
     private func answered(analytics: Bool) async {
         consent = analytics
+        if !analytics { lastScreen = nil }
         if analytics {
             await tellAppleIfAllowed()
         } else {
@@ -356,11 +473,28 @@ actor TraceClient {
             case .consent(let analytics, let marketing):
                 guard await gate.setConsent(analytics: analytics, marketing: marketing) else { return stillWaiting() }
                 await answered(analytics: analytics)
-            case .conversion(let event):
+            case .event(let event):
                 await gate.record(event)
             }
             waiting.removeFirst()
         }
+    }
+
+    private func recordPendingOpen() async {
+        let open = pendingOpen.withLock { pending in
+            defer { pending = nil }
+            return pending
+        }
+        await run(open.map { .event($0) })
+    }
+
+    // The same screen twice in a row is sent once. Nothing is remembered while the answer is no, so a screen seen
+    // then does not hide itself from the person who changes their mind.
+    private func recordScreen(_ event: Event) async {
+        guard consent != false else { return }
+        guard event.screenName != lastScreen else { return }
+        lastScreen = event.screenName
+        await run(.event(event))
     }
 
     private func stillWaiting() {

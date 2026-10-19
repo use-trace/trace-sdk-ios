@@ -244,13 +244,18 @@ struct TransportTests {
             // A conversion: the app's name for it, its value and its metadata. The SDK never fills in the two
             // conversion_ fields today; they are named so that starting to send them is still a change seen here.
             "event_name", "value", "metadata", "conversion_type_id", "conversion_value",
+            // An app open: the opening link with its query, its campaign parsed out, and the journey reference the link
+            // carried. A screen view: the screen's name and nothing on the screen.
+            "url_full", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "journey_ref", "screen_name",
             // The consent call: the two answers, and whether this is the install's first answer.
             "consent_analytics", "consent_marketing", "first_answer",
         ]
         let server = StubServer()
         _ = await transport(server).send(Event(type: .purchase, anonUserKey: placeholderKey, consentStatus: .granted,
                                                appVersion: "1.0", eventName: "purchase", value: 1,
-                                               conversionTypeId: "ct", conversionValue: 1, metadata: ["plan": "plus"]))
+                                               conversionTypeId: "ct", conversionValue: 1, metadata: ["plan": "plus"],
+                                               urlFull: "https://x.test/?a=1", utmSource: "s", utmMedium: "m", utmCampaign: "c",
+                                               utmTerm: "t", utmContent: "o", journeyRef: "ref_placeholder_1", screenName: "Home"))
         _ = await transport(server).sendConsent(key: placeholderKey, analytics: true, marketing: false, firstAnswer: true)
         #expect(server.requests.count == 2)
         #expect(Set(server.requests.flatMap { $0.json.keys }) == declared)

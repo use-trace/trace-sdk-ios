@@ -2,6 +2,16 @@
 
 Each release is also a GitHub release, with its pull request's description as the notes.
 
+## 0.4.0, not yet released
+
+- `APP_OPEN`: sent at launch, on a return to the foreground after 30 minutes away, and on each link passed to the new
+  `Trace.handleOpen(_:)`. Only the link's scheme, host, port and path (never a user name or password) and its campaign parameters (`utm_*`, `gclid`,
+  `gbraid`, `wbraid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id`) leave the device; `tref` goes as `journey_ref`.
+- `SCREEN_VIEW`: sent for each UIKit view controller that appears (`viewDidAppear` exchanged once), named from its
+  class, and for each `Trace.screen(_:)`. `TraceConfig.automaticScreens` (on by default) turns the automatic part off.
+- The held queue never drops the first open to make room.
+- Both events are held for consent like the rest. They need `legal-approved` on the server side privacy notice.
+
 ## 0.3.0, not yet released
 
 - On a consent gated site (UK and EU, or no region set) the SDK no longer registers the install with Apple

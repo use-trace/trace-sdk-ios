@@ -30,8 +30,8 @@ struct TraceClientTests {
         let second = RecordingSender()
         await launch(second) { $0.setConsent(analytics: true, marketing: false) }
 
-        #expect(first.calls == ["consent analytics=true marketing=false", "event FIRST_OPEN"])
-        #expect(second.calls == ["consent analytics=true marketing=false"])
+        #expect(first.calls == ["consent analytics=true marketing=false", "event FIRST_OPEN", "event APP_OPEN"])
+        #expect(second.calls == ["consent analytics=true marketing=false", "event APP_OPEN"])
     }
 
     /// A launch that sends through the real transport to `server`, granting consent.
@@ -126,6 +126,7 @@ struct TraceClientTests {
         #expect(sender.calls == [
             "consent analytics=true marketing=false",
             "event FIRST_OPEN",
+            "event APP_OPEN",
             "event signup",
             "event purchase",
         ])
@@ -312,7 +313,7 @@ struct TraceClientTests {
             $0.conversion("signup", value: nil, metadata: [:])
         }
 
-        let conversions = sender.events.filter { $0.type != .firstOpen }
+        let conversions = sender.events.filter { $0.type != .firstOpen && $0.type != .appOpen }
         #expect(conversions.map(\.type) == [.purchase, .custom])
         #expect(conversions.map(\.eventName) == ["Purchase", "signup"])
         #expect(conversions.first?.value == 29.99)
@@ -328,7 +329,7 @@ struct TraceClientTests {
             $0.conversion("  ", value: 1, metadata: [:])
         }
 
-        #expect(sender.calls == ["consent analytics=true marketing=false", "event FIRST_OPEN"])
+        #expect(sender.calls == ["consent analytics=true marketing=false", "event FIRST_OPEN", "event APP_OPEN"])
         #expect(registrar.updates == ["0 low"])
     }
 
@@ -400,11 +401,12 @@ struct TraceClientTests {
         #expect(sender.calls == [
             "consent analytics=true marketing=false",
             "event FIRST_OPEN",
+            "event APP_OPEN",
             "event signup",
             "event purchase",
         ])
         #expect(sender.consentKeys == [id])
-        #expect(sender.events.map(\.anonUserKey) == [id, id, id])
+        #expect(sender.events.map(\.anonUserKey) == [id, id, id, id])
     }
 
     @Test func aConversionHeldBeforeAcceptanceIsSentAfterIt() async throws {
@@ -437,7 +439,7 @@ struct TraceClientTests {
         let registrar = FakeRegistrar()
         await launch(sender, registrar) { $0.setConsent(analytics: true, marketing: false) }
 
-        #expect(sender.calls == ["consent analytics=true marketing=false", "event FIRST_OPEN"])
+        #expect(sender.calls == ["consent analytics=true marketing=false", "event FIRST_OPEN", "event APP_OPEN"])
         #expect(sender.events.first?.anonUserKey == InstallId.peek(in: directory))
         #expect(registrar.updates == ["0 low"], "registered by the grant")
     }

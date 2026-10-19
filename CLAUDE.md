@@ -28,6 +28,22 @@ approved it. Add `hold` to keep a pull request back.
   install. Registering the install is the most important thing this SDK does, and on a consent gated site it waits
   for a yes, so Apple reports only the people who said yes there.
 
+## Opens and screens (0.4.0, decided with Dom on 19 October 2026)
+
+The SDK records two more things, replacing the old "no screen views, no session tracking" line for these two only:
+`APP_OPEN` (launch, a return after 30 minutes away, and each link passed to `Trace.handleOpen`) and `SCREEN_VIEW`
+(UIKit `viewDidAppear`, swizzled once, and `Trace.screen`). Taps and any other automatic capture stay out: they can
+record personal text and widen what the stores' forms must declare.
+
+- **Only the campaign of an opening link leaves the device**: scheme, host, port and path, and of the query only the
+  `utm_*` and the click ids named in `OpenLink.campaignParameters`. No other parameter, no fragment, no user name or
+  password, filtered on the device before anything is held. `tref` goes as `journey_ref`. Widening that list changes
+  the stores' declarations, so it needs the same care as a new field.
+- **Only a screen's name, never anything on it.** Containers and Apple's classes are not screens.
+- Both are held for consent like every event, and the held queue never drops the first open to make room.
+- The hook and the foreground observer store and send nothing themselves.
+- `everyFieldThatLeavesTheDeviceIsOneTheStoreDeclarationsName` lists the new fields.
+
 ## Not negotiable
 
 - No advertising identifier. Never import `AdSupport` or `AppTrackingTransparency`.
