@@ -309,7 +309,7 @@ actor TraceClient {
     /// that open; otherwise it is an open of its own.
     nonisolated func handleOpen(_ url: URL) {
         var event = newEvent(.appOpen)
-        event.apply(OpenLink(url))
+        if let link = OpenLink(url) { event.apply(link) }
         let linked = event
         let absorbed = pendingOpen.withLock { pending in
             guard pending != nil else { return false }

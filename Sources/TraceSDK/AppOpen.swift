@@ -24,22 +24,14 @@ struct OpenLink: Equatable, Sendable {
     var utmContent: String?
     var journeyRef: String?
 
-    /// For a link that cannot be read as components: nothing of its query is trusted, so what comes before the query
-    /// at most, and never a user name or password in front of the host.
-    static func withoutQueryFragmentOrUserinfo(_ link: String) -> String {
-        let beforeQuery = String(link.prefix { $0 != "?" && $0 != "#" })
-        guard let scheme = beforeQuery.range(of: "://") else { return beforeQuery }
-        let rest = beforeQuery[scheme.upperBound...]
-        let authority = rest[..<(rest.firstIndex(of: "/") ?? rest.endIndex)]
-        guard let at = authority.lastIndex(of: "@") else { return beforeQuery }
-        return String(beforeQuery[..<scheme.upperBound]) + String(rest[rest.index(after: at)...])
+    /// Nil for a link that cannot be read as components: it is then an open without a link, with no url_full and no
+    /// campaign, because guessing where its user name ends is how a password gets sent.
+    init?(_ url: URL) {
+        self.init(URLComponents(url: url, resolvingAgainstBaseURL: false))
     }
 
-    init(_ url: URL) {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            urlFull = Self.withoutQueryFragmentOrUserinfo(url.absoluteString)
-            return
-        }
+    init?(_ components: URLComponents?) {
+        guard let parts = components else { return nil }
         let items = parts.percentEncodedQueryItems ?? []
         func value(_ name: String) -> String? {
             let raw = items.first { $0.name.lowercased() == name }?.value ?? ""

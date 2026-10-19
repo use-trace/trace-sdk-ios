@@ -12,14 +12,14 @@ struct OpensAndScreensTests {
     // MARK: The opening link
 
     @Test func theLinkKeepsItsSchemeHostAndPathAndOnlyTheCampaignParametersAndSendsTheReferenceApart() {
-        let link = OpenLink(URL(string: "https://shop.example.test/sale?utm_source=news&gclid=g1&tref=ref_placeholder_1&x=1#top")!)
+        let link = OpenLink(URL(string: "https://shop.example.test/sale?utm_source=news&gclid=g1&tref=ref_placeholder_1&x=1#top")!)!
         #expect(link.urlFull == "https://shop.example.test/sale?utm_source=news&gclid=g1")
         #expect(link.journeyRef == "ref_placeholder_1")
     }
 
     // A link into an app can carry anything: a reset token, an email address, an order number. None of it leaves.
     @Test func aLinkWithAResetTokenAndAnEmailSendsNeither() {
-        let link = OpenLink(URL(string: "https://user:secret@shop.example.test:8443/reset/abc?token=tok_placeholder_1&email=ann%40example.test&utm_source=news&order=1234567#frag")!)
+        let link = OpenLink(URL(string: "https://user:secret@shop.example.test:8443/reset/abc?token=tok_placeholder_1&email=ann%40example.test&utm_source=news&order=1234567#frag")!)!
         #expect(link.urlFull == "https://shop.example.test:8443/reset/abc?utm_source=news")
         for leaked in ["tok_placeholder_1", "ann", "secret", "user", "1234567", "frag"] {
             #expect(!link.urlFull.contains(leaked), "\(leaked) must not be in url_full")
@@ -27,24 +27,36 @@ struct OpensAndScreensTests {
     }
 
     @Test func aLinkNeverCarriesItsUserNameOrPassword() {
-        let link = OpenLink(URL(string: "https://user:pw@example.com/path?gclid=x")!)
+        let link = OpenLink(URL(string: "https://user:pw@example.com/path?gclid=x")!)!
         #expect(link.urlFull == "https://example.com/path?gclid=x")
     }
 
-    // The path taken when a link cannot be read as components: no query, no fragment, and still no user name.
-    @Test(arguments: [
-        ("https://user:pw@example.com/path?gclid=x&token=t#f", "https://example.com/path"),
-        ("https://user:p@ss@example.com:8443/path", "https://example.com:8443/path"),
-        ("https://example.com/a@b?x=1", "https://example.com/a@b"),
-        ("myapp://item/42?email=ann@example.test", "myapp://item/42"),
-        ("https://u@[::1]/x", "https://[::1]/x"),
-    ])
-    func theUnreadableLinkPathNeverKeepsUserinfoOrAQuery(link: String, expected: String) {
-        #expect(OpenLink.withoutQueryFragmentOrUserinfo(link) == expected)
+    // A link that cannot be read is an open without a link: there is no guessing where a user name ends.
+    @Test func aLinkThatCannotBeReadAsComponentsIsNoLink() {
+        #expect(OpenLink(nil as URLComponents?) == nil)
+    }
+
+    // Whatever this Foundation makes of these strings (some versions refuse them, some read them leniently), a user
+    // name, a password or a token never reaches the wire, and a link it cannot read sends an open with no link fields.
+    @Test(arguments: ["https://user:pw/x@example.com/path", "not a url", "https://[::1/x?gclid=g", "https://exa mple.com/?token=t"])
+    func anUnparseableLinkSendsAnOpenWithNoLinkFieldsOrNothingThatLeaks(link: String) async {
+        let sender = RecordingSender()
+        let client = client(sender)
+        client.setConsent(analytics: true, marketing: false)
+        if let url = URL(string: link) { client.handleOpen(url) } else { client.handleOpen(URL(string: "https://x.test/")!) }
+        await client.idle()
+        let open = opens(sender).first
+        #expect(open != nil)
+        for field in [open?.urlFull, open?.journeyRef].compactMap({ $0 }) {
+            #expect(!field.contains("pw") && !field.contains("@") && !field.contains("token"), "sent: \(field)")
+        }
+        if let parsed = OpenLink(URLComponents(string: link)) {
+            #expect(!parsed.urlFull.contains("pw") && !parsed.urlFull.contains("@") && !parsed.urlFull.contains("token"))
+        }
     }
 
     @Test func aLinkWithNoCampaignParameterKeepsNoQuery() {
-        let link = OpenLink(URL(string: "myapp://item/42?email=ann@example.test&id=1234567")!)
+        let link = OpenLink(URL(string: "myapp://item/42?email=ann@example.test&id=1234567")!)!
         #expect(link.urlFull == "myapp://item/42")
     }
 
@@ -52,12 +64,12 @@ struct OpensAndScreensTests {
         let kept = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
                     "gclid", "gbraid", "wbraid", "fbclid", "msclkid", "ttclid", "li_fat_id"]
         let query = (kept + ["token", "email", "tref"]).map { "\($0)=\($0)_placeholder" }.joined(separator: "&")
-        let link = OpenLink(URL(string: "https://shop.example.test/?\(query)")!)
+        let link = OpenLink(URL(string: "https://shop.example.test/?\(query)")!)!
         #expect(link.urlFull == "https://shop.example.test/?" + kept.map { "\($0)=\($0)_placeholder" }.joined(separator: "&"))
     }
 
     @Test func theFiveCampaignFieldsAreParsedOutOfTheQuery() {
-        let link = OpenLink(URL(string: "myapp://offer/1?utm_source=google&utm_medium=cpc&utm_campaign=spring%20sale&utm_term=red+shoes&utm_content=ad_2")!)
+        let link = OpenLink(URL(string: "myapp://offer/1?utm_source=google&utm_medium=cpc&utm_campaign=spring%20sale&utm_term=red+shoes&utm_content=ad_2")!)!
         #expect(link.utmSource == "google")
         #expect(link.utmMedium == "cpc")
         #expect(link.utmCampaign == "spring sale")
@@ -67,7 +79,7 @@ struct OpensAndScreensTests {
     }
 
     @Test func aLinkWithNothingToSayLeavesEveryCampaignFieldEmpty() {
-        let link = OpenLink(URL(string: "https://shop.example.test/sale?utm_source=&other=1")!)
+        let link = OpenLink(URL(string: "https://shop.example.test/sale?utm_source=&other=1")!)!
         #expect(link.urlFull == "https://shop.example.test/sale?utm_source=")
         #expect(link.utmSource == nil)
         #expect(link.utmMedium == nil && link.utmCampaign == nil && link.utmTerm == nil && link.utmContent == nil)
@@ -75,13 +87,13 @@ struct OpensAndScreensTests {
     }
 
     @Test func aLinkThatOnlyCarriesTheReferenceLosesItsQuestionMark() {
-        let link = OpenLink(URL(string: "https://shop.example.test/sale?tref=ref_placeholder_1#frag")!)
+        let link = OpenLink(URL(string: "https://shop.example.test/sale?tref=ref_placeholder_1#frag")!)!
         #expect(link.urlFull == "https://shop.example.test/sale")
         #expect(link.journeyRef == "ref_placeholder_1")
     }
 
     @Test func theReferenceIsReadWhateverItsCaseAndIsNeverInTheLink() {
-        let link = OpenLink(URL(string: "https://shop.example.test/?TREF=ref_placeholder_1&gclid=g&tref=ref_placeholder_2")!)
+        let link = OpenLink(URL(string: "https://shop.example.test/?TREF=ref_placeholder_1&gclid=g&tref=ref_placeholder_2")!)!
         #expect(link.urlFull == "https://shop.example.test/?gclid=g")
         #expect(link.journeyRef == "ref_placeholder_1")
     }

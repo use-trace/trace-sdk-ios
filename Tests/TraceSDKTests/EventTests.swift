@@ -29,7 +29,7 @@ struct EventTests {
     // The fields the server reads (`IngestEventV1Dto`), named as it names them.
     @Test func anAppOpenCarriesItsLinkItsCampaignAndItsJourneyReferenceUnderTheServersNames() throws {
         var event = Event(type: .appOpen, anonUserKey: placeholderKey, consentStatus: .granted)
-        event.apply(OpenLink(URL(string: "https://shop.example.test/sale?utm_source=a&utm_medium=b&utm_campaign=c&utm_term=d&utm_content=e&gclid=g&tref=ref_placeholder_1#x")!))
+        event.apply(OpenLink(URL(string: "https://shop.example.test/sale?utm_source=a&utm_medium=b&utm_campaign=c&utm_term=d&utm_content=e&gclid=g&tref=ref_placeholder_1#x")!)!)
         let body = try json(event)
         #expect(body["event_type"] as? String == "APP_OPEN")
         #expect(body["source_type"] as? String == "app")
