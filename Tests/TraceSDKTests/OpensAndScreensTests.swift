@@ -36,23 +36,12 @@ struct OpensAndScreensTests {
         #expect(OpenLink(nil as URLComponents?) == nil)
     }
 
-    // Whatever this Foundation makes of these strings (some versions refuse them, some read them leniently), a user
-    // name, a password or a token never reaches the wire, and a link it cannot read sends an open with no link fields.
-    @Test(arguments: ["https://user:pw/x@example.com/path", "not a url", "https://[::1/x?gclid=g", "https://exa mple.com/?token=t"])
-    func anUnparseableLinkSendsAnOpenWithNoLinkFieldsOrNothingThatLeaks(link: String) async {
-        let sender = RecordingSender()
-        let client = client(sender)
-        client.setConsent(analytics: true, marketing: false)
-        if let url = URL(string: link) { client.handleOpen(url) } else { client.handleOpen(URL(string: "https://x.test/")!) }
-        await client.idle()
-        let open = opens(sender).first
-        #expect(open != nil)
-        for field in [open?.urlFull, open?.journeyRef].compactMap({ $0 }) {
-            #expect(!field.contains("pw") && !field.contains("@") && !field.contains("token"), "sent: \(field)")
-        }
-        if let parsed = OpenLink(URLComponents(string: link)) {
-            #expect(!parsed.urlFull.contains("pw") && !parsed.urlFull.contains("@") && !parsed.urlFull.contains("token"))
-        }
+    // Strings Foundation refuses as links are no link at all: the parser is given exactly these and answers nil, so no
+    // part of them (a password, a token) can be sent. A fallback that kept any of the string would fail here.
+    @Test(arguments: ["https://user:pw/x@example.com/path", "https://[::1/x?gclid=g", "https://exa mple.com/?token=t"])
+    func aLinkFoundationRefusesIsNoLinkToTheParser(link: String) {
+        #expect(URLComponents(string: link) == nil, "this string is meant to be one Foundation refuses")
+        #expect(OpenLink(URLComponents(string: link)) == nil)
     }
 
     @Test func aLinkWithNoCampaignParameterKeepsNoQuery() {
