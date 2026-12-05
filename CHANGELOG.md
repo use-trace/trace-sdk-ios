@@ -2,6 +2,12 @@
 
 Each release is also a GitHub release, with its pull request's description as the notes.
 
+## 0.4.0, not yet released
+
+- `TraceConfig(setsAppleConversionValue:)`, on by default. Off, the SDK never registers the install with Apple or sets
+  its conversion value, so an app whose measurement partner (AppsFlyer, Adjust, Branch, Singular) sets the value keeps
+  the partner's. Events are sent as before. Decided by Dom on 5 December 2026.
+
 ## 0.3.0, not yet released
 
 - On a consent gated site (UK and EU, or no region set) the SDK no longer registers the install with Apple

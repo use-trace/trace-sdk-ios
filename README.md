@@ -220,6 +220,16 @@ It follows consent as a conversion does. `fine` must be 0 to 63; anything else i
 in that launch and every later one. Trace reads every postback it receives by its own schema, so do not set your own
 value if your postbacks come to Trace. A StoreKit error is logged and never reaches your app.
 
+If a measurement partner (AppsFlyer, Adjust, Branch, Singular) sets the conversion value itself, tell Trace to leave
+it alone, so the two never overwrite each other:
+
+```swift
+Trace.initialise(TraceConfig(apiKey: "trace_your_site_key", setsAppleConversionValue: false))
+```
+
+Trace then never registers the install with Apple or sets a value, even if you call `setConversionValue`. Every event
+is still sent to Trace as before.
+
 ## Trace's conversion value schema
 
 Version 1, the same for every app. Trace reads Apple's postbacks by it, so it is not configurable, and a change to

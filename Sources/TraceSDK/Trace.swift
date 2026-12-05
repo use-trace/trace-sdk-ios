@@ -130,7 +130,8 @@ public enum Trace {
             guard current == nil else { return nil }
             current = TraceClient(directory: directory,
                                   sender: Transport(apiKey: config.apiKey, apiURL: config.apiURL, session: session, log: log),
-                                  registrar: registrar, log: log)
+                                  registrar: registrar, log: log,
+                                  setsAppleConversionValue: config.setsAppleConversionValue)
             return current
         }
         guard let started else {
@@ -226,11 +227,16 @@ actor TraceClient {
     /// like the held events, and thrown away by a refusal.
     private var forApple: [@Sendable () async -> Void] = []
 
+    /// False when another attribution partner owns Apple's conversion value (``TraceConfig/setsAppleConversionValue``):
+    /// then nothing here ever reaches StoreKit.
+    private let setsAppleConversionValue: Bool
+
     init(directory: URL = Storage.defaultDirectory, sender: any EventSender, registrar: any ConversionValueRegistrar,
-         log: TraceLog) {
+         log: TraceLog, setsAppleConversionValue: Bool = true) {
         self.directory = directory
         self.log = log
         self.sender = sender
+        self.setsAppleConversionValue = setsAppleConversionValue
         values = ConversionValues(directory: directory, registrar: registrar, log: log)
         gate = ConsentGate(directory: directory, sender: sender, log: log)
         gated = !Storage.flagIsSet(Self.notGatedFlag, in: directory)
@@ -308,14 +314,14 @@ actor TraceClient {
 
     // Nothing for someone who refused, and nothing kept for later.
     private func tellApple(_ update: @escaping @Sendable () async -> Void) async {
-        guard consent != false else { return }
+        guard setsAppleConversionValue, consent != false else { return }
         forApple.append(update)
         if forApple.count > ConsentGate.maxHeld { forApple.removeFirst() }
         await tellAppleIfAllowed()
     }
 
     private func tellAppleIfAllowed() async {
-        guard consent == true || (consent == nil && graceEnded && !gated) else { return }
+        guard setsAppleConversionValue, consent == true || (consent == nil && graceEnded && !gated) else { return }
         if !toldApple {
             toldApple = true
             await values.launched()
