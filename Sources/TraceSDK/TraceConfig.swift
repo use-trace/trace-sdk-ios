@@ -22,11 +22,21 @@ public struct TraceConfig: Sendable, CustomStringConvertible {
     /// written.
     public var debugLogging: Bool
 
-    public init(apiKey: String, apiURL: String = "https://app.usetrace.io/api-proxy", debugLogging: Bool = false) {
+    /// Whether Trace registers the install with Apple and sets its conversion value (SKAdNetwork and
+    /// AdAttributionKit). On by default. Turn it off when another attribution partner (AppsFlyer, Adjust, Branch,
+    /// Singular) sets the conversion value, so the two never overwrite each other: Trace then never touches it, even
+    /// when the app calls ``Trace/setConversionValue(fine:coarse:)``, and every event is still sent.
+    public var setsAppleConversionValue: Bool
+
+    public init(apiKey: String, apiURL: String = "https://app.usetrace.io/api-proxy", debugLogging: Bool = false,
+                setsAppleConversionValue: Bool = true) {
         self.apiKey = apiKey
         self.apiURL = apiURL
         self.debugLogging = debugLogging
+        self.setsAppleConversionValue = setsAppleConversionValue
     }
 
-    public var description: String { "TraceConfig(apiURL: \(apiURL), debugLogging: \(debugLogging))" }
+    public var description: String {
+        "TraceConfig(apiURL: \(apiURL), debugLogging: \(debugLogging), setsAppleConversionValue: \(setsAppleConversionValue))"
+    }
 }

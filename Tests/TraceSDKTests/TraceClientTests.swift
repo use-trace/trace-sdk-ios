@@ -134,6 +134,30 @@ struct TraceClientTests {
         #expect(sender.events.allSatisfy { $0.consentStatus == .granted })
     }
 
+    // Dom, 5 December 2026: an app that uses AppsFlyer, Adjust, Branch or Singular lets that partner own Apple's
+    // conversion value. With `setsAppleConversionValue` off, Trace never registers the install with Apple or sets a
+    // value, even when the app calls setConversionValue, and every event is still sent.
+    @Test func withTheSettingOffTraceNeverTouchesApplesConversionValue() async {
+        let registrar = FakeRegistrar()
+        let sender = RecordingSender(gated: false)
+        let client = TraceClient(directory: directory, sender: sender, registrar: registrar, log: capture.log,
+                                 setsAppleConversionValue: false)
+        client.launch()
+        client.setConsent(analytics: true, marketing: false)
+        client.conversion("purchase", value: 4.99, metadata: [:])
+        client.setConversionValue(fine: 12, coarse: .high)
+        client.endGrace()
+        await client.idle()
+
+        #expect(registrar.updates.isEmpty)
+        #expect(sender.calls.contains("event FIRST_OPEN"))
+        #expect(sender.events.contains { $0.eventName == "purchase" })
+    }
+
+    @Test func theSettingIsOnByDefault() {
+        #expect(TraceConfig(apiKey: "tk_placeholder").setsAppleConversionValue)
+    }
+
     @Test func aConversionSetsTheValueFromItsRevenueAndAHostValueIsPassedOn() async {
         let registrar = FakeRegistrar()
 
